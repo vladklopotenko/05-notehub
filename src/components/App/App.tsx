@@ -1,14 +1,12 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   keepPreviousData,
-  useMutation,
   useQuery,
-  useQueryClient,
+  useIsMutating,
 } from "@tanstack/react-query";
 import { useDebouncedCallback } from "use-debounce";
-import { createNote, deleteNote, fetchNotes } from "../../services/noteService";
+import { fetchNotes } from "../../services/noteService";
 import { errorMessage } from "../../services/errorMessage";
-import type { NewNote } from "../../types/note";
 import NoteList from "../NoteList/NoteList";
 import Modal from "../Modal/Modal";
 import NoteForm from "../NoteForm/NoteForm";
@@ -22,7 +20,7 @@ export default function App() {
   const [searchInput, setSearchInput] = useState("");
   const [filters, setFilters] = useState({ search: "", page: 1 });
   const [showForm, setShowForm] = useState(false);
-  const queryClient = useQueryClient();
+  const isCreating = useIsMutating({ mutationKey: ["notes", "create"] }) > 0;
   const { page, search } = filters;
 
   const notesQuery = useQuery({
@@ -33,27 +31,24 @@ export default function App() {
   const list = notesQuery.data?.notes ?? [];
   const pageCount = notesQuery.data?.totalPages ?? 0;
 
-  const deleteMutation = useMutation({
-    mutationFn: deleteNote,
-    onSuccess: async () => {
-      if (list.length === 1 && page > 1) {
-        setFilters((current) =>
-          current.page === page && current.search === search
-            ? { ...current, page: page - 1 }
-            : current,
-        );
-      }
-      await queryClient.invalidateQueries({ queryKey: ["notes"] });
-    },
-  });
-
-  const createMutation = useMutation({
-    mutationFn: createNote,
-    onSuccess: async () => {
-      setShowForm(false);
-      await queryClient.invalidateQueries({ queryKey: ["notes"] });
-    },
-  });
+  // A deletion can remove the final page of the current result set.
+  useEffect(() => {
+    if (!notesQuery.isSuccess || notesQuery.isPlaceholderData) return;
+    const lastPage = Math.max(1, pageCount);
+    if (page > lastPage) {
+      setFilters((current) =>
+        current.page === page && current.search === search
+          ? { ...current, page: lastPage }
+          : current,
+      );
+    }
+  }, [
+    notesQuery.isSuccess,
+    notesQuery.isPlaceholderData,
+    page,
+    pageCount,
+    search,
+  ]);
 
   const updateSearch = useDebouncedCallback((value: string) => {
     const nextSearch = value.trim();
@@ -67,14 +62,10 @@ export default function App() {
     updateSearch(value);
   }
 
-  const createPending = createMutation.isPending;
-  const closeForm = useCallback(() => {
-    if (!createPending) setShowForm(false);
-  }, [createPending]);
-
-  const onCreate = async (note: NewNote) => {
-    await createMutation.mutateAsync(note);
-  };
+  const closeForm = useCallback(() => setShowForm(false), []);
+  const dismissForm = useCallback(() => {
+    if (!isCreating) closeForm();
+  }, [closeForm, isCreating]);
 
   return (
     <main className={css.app}>
@@ -104,27 +95,14 @@ export default function App() {
           {errorMessage(notesQuery.error, "Could not load notes.")}
         </p>
       )}
-      {deleteMutation.isError && (
-        <p role="alert">
-          {errorMessage(deleteMutation.error, "Could not delete the note.")}
-        </p>
-      )}
       {notesQuery.isSuccess &&
         !notesQuery.isPlaceholderData &&
         list.length === 0 && <p>No notes found.</p>}
-      {list.length > 0 && (
-        <NoteList
-          notes={list}
-          pendingId={
-            deleteMutation.isPending ? deleteMutation.variables : undefined
-          }
-          onDelete={(id) => deleteMutation.mutate(id)}
-        />
-      )}
+      {list.length > 0 && <NoteList notes={list} />}
       {showForm && (
-        <Modal titleId="create-note-heading" onClose={closeForm}>
+        <Modal titleId="create-note-heading" onClose={dismissForm}>
           <h2 id="create-note-heading">Create note</h2>
-          <NoteForm onCancel={closeForm} onCreate={onCreate} />
+          <NoteForm onClose={closeForm} />
         </Modal>
       )}
     </main>

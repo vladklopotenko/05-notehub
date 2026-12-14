@@ -1,5 +1,16 @@
-import ReactPaginate from "react-paginate";
+import type { ComponentType } from "react";
+import ReactPaginateModule from "react-paginate";
+import type { ReactPaginateProps } from "react-paginate";
 import css from "./Pagination.module.css";
+
+type ModuleWithDefault<T> = { default: T };
+// Vite 8 can expose the package's CommonJS default as a nested default.
+const ReactPaginate =
+  (
+    ReactPaginateModule as unknown as Partial<
+      ModuleWithDefault<ComponentType<ReactPaginateProps>>
+    >
+  ).default ?? ReactPaginateModule;
 
 interface PaginationProps {
   page: number;

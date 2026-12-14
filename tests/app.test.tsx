@@ -120,6 +120,59 @@ describe("NoteHub", () => {
     expect(deleteNote).toHaveBeenCalledWith("18", expect.anything());
   });
 
+  it("returns to the remaining page when deletion removes the last page", async () => {
+    const first = fixture("p1", "First page note");
+    const last = fixture("p2", "Last page note");
+    let removed = false;
+    vi.mocked(fetchNotes).mockImplementation(async ({ page }) => ({
+      notes: page === 1 ? [first] : removed ? [] : [last],
+      totalPages: removed ? 1 : 2,
+    }));
+    vi.mocked(deleteNote).mockImplementation(async () => {
+      removed = true;
+      return last;
+    });
+
+    const user = openApp();
+    await screen.findByText("First page note");
+    await user.click(screen.getByLabelText("Next page"));
+    await screen.findByText("Last page note");
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText("First page note")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Next page")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("keeps the form open on a failed create and the note visible on a failed delete", async () => {
+    vi.mocked(fetchNotes).mockResolvedValue({
+      notes: [fixture("1", "Keep this note")],
+      totalPages: 1,
+    });
+    vi.mocked(createNote).mockRejectedValue(new Error("Could not save now"));
+    vi.mocked(deleteNote).mockRejectedValue(new Error("Could not delete now"));
+    const user = openApp();
+    await screen.findByText("Keep this note");
+    await user.click(screen.getByRole("button", { name: "Create note +" }));
+    const dialog = screen.getByRole("dialog", { name: "Create note" });
+    await user.type(within(dialog).getByLabelText("Title"), "Unsaved title");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create note" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Could not save now",
+    );
+    expect(within(dialog).getByLabelText("Title")).toHaveValue("Unsaved title");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not delete now",
+    );
+    expect(screen.getByText("Keep this note")).toBeInTheDocument();
+  });
+
   it("closes the portal with Escape, restores body scroll and focuses the trigger", async () => {
     vi.mocked(fetchNotes).mockResolvedValue({ notes: [], totalPages: 0 });
     const user = openApp();
